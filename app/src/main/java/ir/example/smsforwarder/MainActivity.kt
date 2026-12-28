@@ -2,8 +2,8 @@ package ir.example.smsforwarder
 
 import android.Manifest
 import android.app.Activity
-import android.app.NotificationManager
-import android.content.Context
+import android.app.AlertDialog
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -12,75 +12,101 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.View
 import android.widget.*
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-class MainActivity : Activity() {
-    private lateinit var source: EditText
-    private lateinit var target: EditText
-    private lateinit var toggle: Switch
+class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListener {
+    private lateinit var box: LinearLayout
+    private val font by lazy { Typeface.createFromAsset(assets, "sahel.ttf") }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val p = prefs(this)
-        fun field(h: String, key: String) = EditText(this).apply {
-            hint = h; setText(p.getString(key, "")); inputType = InputType.TYPE_CLASS_TEXT
-        }
-        source = field("شماره یا نام فرستنده", "source")
-        target = field("شماره گیرنده (مثلا 09123456789)", "target")
-        toggle = Switch(this).apply { text = "فوروارد خودکار"; isChecked = p.getBoolean("on", false) }
-        toggle.setOnCheckedChangeListener { _, on -> if (on) enable() else disable() }
-        val font = Typeface.createFromAsset(assets, "sahel.ttf")
-        val ink = Color.parseColor("#2B2B28")
-        val title = TextView(this).apply { text = "فوروارد پیامک"; setPadding(0, 0, 0, 40) }
-        listOf<TextView>(title, source, target, toggle).forEach {
-            it.typeface = font; it.textSize = 17f; it.setTextColor(ink)
-        }
-        title.textSize = 22f
-        listOf(source, target).forEach { it.setPadding(12, 32, 12, 32) }
-        toggle.setPadding(12, 48, 12, 24)
-        setContentView(LinearLayout(this).apply {
+        box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(48, 96, 48, 48)
-            addView(title); addView(source); addView(target); addView(toggle)
-        })
-    }
-
-    private fun granted(perm: String) = checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
-
-    private fun enable() {
-        if (normalize(source.text.toString()).isEmpty() || normalize(target.text.toString()).length < 10) {
-            fail("هر دو شماره را درست وارد کنید"); return
+            setPadding(40, 48, 40, 48)
         }
+        setContentView(ScrollView(this).apply { addView(box) })
         val need = mutableListOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
         if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS)
-        if (need.any { !granted(it) }) { requestPermissions(need.toTypedArray(), 1); return }
-        save(true)
-    }
-
-    private fun save(on: Boolean) {
-        prefs(this).edit().putString("source", source.text.toString().trim())
-            .putString("target", target.text.toString().trim()).putBoolean("on", on).apply()
-        source.isEnabled = !on; target.isEnabled = !on
-        if (on) notify(this, 1, "فعال است: ${source.text} ← ${target.text}", true)
-    }
-
-    private fun disable() {
-        save(false)
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(1)
-    }
-
-    private fun fail(msg: String) {
-        toggle.isChecked = false
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-    }
-
-    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
-        if (granted(Manifest.permission.RECEIVE_SMS) && granted(Manifest.permission.SEND_SMS)) save(true)
-        else fail("دسترسی پیامک داده نشد")
+        if (need.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) requestPermissions(need.toTypedArray(), 1)
     }
 
     override fun onResume() {
         super.onResume()
-        if (toggle.isChecked) enable()
+        prefs(this).registerOnSharedPreferenceChangeListener(this)
+        draw()
+    }
+
+    override fun onPause() {
+        prefs(this).unregisterOnSharedPreferenceChangeListener(this)
+        super.onPause()
+    }
+
+    override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) = draw()
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) = draw()
+
+    private fun text(s: String, size: Float = 18f, color: String = "#2B2B28") = TextView(this).apply {
+        text = s; textSize = size; typeface = font; setTextColor(Color.parseColor(color)); setPadding(0, 12, 0, 12)
+    }
+
+    private fun button(s: String, color: String, action: () -> Unit) = Button(this).apply {
+        text = s; textSize = 17f; typeface = font; isAllCaps = false
+        setTextColor(Color.WHITE); background.setTint(Color.parseColor(color))
+        setOnClickListener { action() }
+    }
+
+    private fun draw() {
+        val all = rules(this) // پیش از پاک کردن صفحه، چون انتقال تنظیم قدیمی صفحه را دوباره می‌کشد
+        box.removeAllViews()
+        box.addView(text("فوروارد پیامک", 24f))
+        if (listOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+                .any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED })
+            box.addView(text("دسترسی پیامک داده نشده؛ از تنظیمات گوشی آن را فعال کنید.", 17f, "#B3261E"))
+        box.addView(button("➕ افزودن فوروارد", "#2F6B45") { edit() })
+
+        all.forEachIndexed { i, r ->
+            val on = r.getBoolean("on")
+            box.addView(text("از: ${r.getString("source")}\nبه: ${r.getString("target")}"))
+            box.addView(text(if (on) "● فعال" else "○ غیرفعال", 18f, if (on) "#2F6B45" else "#B3261E"))
+            box.addView(button(if (on) "غیرفعال کن" else "فعال کن", if (on) "#8A6D3B" else "#2F6B45") {
+                r.put("on", !on); store(this, "rules", all)
+            })
+            box.addView(button("حذف", "#B3261E") {
+                AlertDialog.Builder(this).setMessage("این فوروارد حذف شود؟")
+                    .setPositiveButton("حذف") { _, _ -> all.removeAt(i); store(this, "rules", all) }
+                    .setNegativeButton("انصراف", null).show()
+            })
+        }
+
+        box.addView(text("گزارش", 22f))
+        val log = list(this, "log")
+        if (log.isEmpty()) box.addView(text("هنوز پیامی فوروارد نشده است.", 17f, "#6B6B66"))
+        val time = SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.US)
+        log.forEach {
+            val status = it.getString("status")
+            box.addView(text("${time.format(Date(it.getLong("id")))}\n${it.getString("from")} ← به ${it.getString("to")}\n$status",
+                16f, if (status.startsWith("ناموفق")) "#B3261E" else "#2B2B28"))
+        }
+    }
+
+    private fun edit() {
+        val source = EditText(this).apply { hint = "شماره یا نام فرستنده"; typeface = font; textSize = 18f }
+        val target = EditText(this).apply { hint = "شماره گیرنده"; typeface = font; textSize = 18f; inputType = InputType.TYPE_CLASS_PHONE }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(48, 24, 48, 0); addView(source); addView(target)
+        }
+        AlertDialog.Builder(this).setView(form).setNegativeButton("انصراف", null)
+            .setPositiveButton("ذخیره") { _, _ ->
+                val s = latin(source.text.toString())
+                val t = latin(target.text.toString()).replace(" ", "")
+                if (s.isEmpty() || !Regex("(09\\d{9}|\\+\\d{8,15})").matches(t))
+                    Toast.makeText(this, "گیرنده باید مثل 09123456789 یا با + شروع شود", Toast.LENGTH_LONG).show()
+                else store(this, "rules", rules(this) + JSONObject().put("source", s).put("target", t).put("on", true))
+            }.show()
     }
 }
