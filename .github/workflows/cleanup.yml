@@ -1,0 +1,33 @@
+name: cleanup
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Delete runs and releases older than 3 days
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+
+          # run ها (artifact ها هم همراهشان پاک می‌شوند)
+          runs=$(gh api --paginate "repos/$GH_REPO/actions/runs?per_page=100&status=completed" \
+            --jq ".workflow_runs[] | select(.created_at < \"$cutoff\") | .id")
+          for id in $runs; do gh api -X DELETE "repos/$GH_REPO/actions/runs/$id"; done
+
+          # ریلیزها و تگ‌هایشان؛ آخرین ریلیز همیشه می‌ماند
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null) || latest=""
+          tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq ".[] | select(.created_at < \"$cutoff\") | .tag_name")
+          for tag in $tags; do
+            if [ "$tag" != "$latest" ]; then gh release delete "$tag" --cleanup-tag --yes; fi
+          done

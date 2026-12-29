@@ -17,6 +17,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val SAME_SIM = "همان سیم‌کارت دریافت‌کننده"
+
 class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListener {
     private lateinit var box: LinearLayout
     private val font by lazy { Typeface.createFromAsset(assets, "sahel.ttf") }
@@ -29,7 +31,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
             setPadding(40, 48, 40, 48)
         }
         setContentView(ScrollView(this).apply { addView(box) })
-        val need = mutableListOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
+        val need = mutableListOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_PHONE_STATE)
         if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS)
         if (need.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) requestPermissions(need.toTypedArray(), 1)
     }
@@ -62,15 +64,20 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     private fun draw() {
         val all = rules(this) // پیش از پاک کردن صفحه، چون انتقال تنظیم قدیمی صفحه را دوباره می‌کشد
         box.removeAllViews()
-        box.addView(text("فوروارد پیامک", 24f))
+        box.addView(text("SMS Sender", 24f))
         if (listOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS)
                 .any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED })
             box.addView(text("دسترسی پیامک داده نشده؛ از تنظیمات گوشی آن را فعال کنید.", 17f, "#B3261E"))
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED)
+            box.addView(text("برای انتخاب سیم‌کارت، دسترسی «تلفن» را از تنظیمات گوشی فعال کنید.", 17f, "#B3261E"))
         box.addView(button("➕ افزودن فوروارد", "#2F6B45") { edit() })
 
         all.forEachIndexed { i, r ->
             val on = r.getBoolean("on")
-            box.addView(text("از: ${r.getString("source")}\nبه: ${r.getString("target")}"))
+            box.addView(text("از: ${r.getString("source")}\nبه: ${r.getString("target")}\nارسال با: ${r.optString("simName", SAME_SIM)}"))
+            box.addView(button("تغییر سیم‌کارت", "#4A5568") {
+                chooseSim(r) { store(this, "rules", all) }
+            })
             box.addView(text(if (on) "● فعال" else "○ غیرفعال", 18f, if (on) "#2F6B45" else "#B3261E"))
             box.addView(button(if (on) "غیرفعال کن" else "فعال کن", if (on) "#8A6D3B" else "#2F6B45") {
                 r.put("on", !on); store(this, "rules", all)
@@ -93,6 +100,16 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         }
     }
 
+    private fun chooseSim(rule: JSONObject, done: () -> Unit) {
+        val cards = sims(this)
+        val names = listOf(SAME_SIM) + cards.map { simLabel(it) }
+        AlertDialog.Builder(this).setTitle("ارسال با کدام سیم‌کارت؟")
+            .setItems(names.toTypedArray()) { _, i ->
+                rule.put("sim", if (i == 0) -1 else cards[i - 1].subscriptionId).put("simName", names[i])
+                done()
+            }.show()
+    }
+
     private fun edit() {
         val source = EditText(this).apply { hint = "شماره یا نام فرستنده"; typeface = font; textSize = 18f }
         val target = EditText(this).apply { hint = "شماره گیرنده"; typeface = font; textSize = 18f; inputType = InputType.TYPE_CLASS_PHONE }
@@ -106,7 +123,10 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
                 val t = latin(target.text.toString()).replace(" ", "")
                 if (s.isEmpty() || !Regex("(09\\d{9}|\\+\\d{8,15})").matches(t))
                     Toast.makeText(this, "گیرنده باید مثل 09123456789 یا با + شروع شود", Toast.LENGTH_LONG).show()
-                else store(this, "rules", rules(this) + JSONObject().put("source", s).put("target", t).put("on", true))
+                else {
+                    val rule = JSONObject().put("source", s).put("target", t).put("on", true)
+                    chooseSim(rule) { store(this, "rules", rules(this) + rule) }
+                }
             }.show()
     }
 }

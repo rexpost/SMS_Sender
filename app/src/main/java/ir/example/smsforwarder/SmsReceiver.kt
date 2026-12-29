@@ -20,16 +20,21 @@ class SmsReceiver : BroadcastReceiver() {
         val sub = intent.getIntExtra("subscription", -1)
         rules(context).filter {
             it.optBoolean("on") && normalize(it.getString("source")) == from && normalize(it.getString("target")) != from
-        }.map { it.getString("target") }.distinct().forEachIndexed { i, target ->
-            send(context, System.currentTimeMillis() + i, sender, target, "از $sender:\n$body", sub)
+        }.distinctBy { it.getString("target") to it.optInt("sim", -1) }.forEachIndexed { i, rule ->
+            val chosen = rule.optInt("sim", -1)
+            send(context, System.currentTimeMillis() + i, sender, rule.getString("target"), "از $sender:\n$body",
+                if (chosen >= 0) chosen else sub, chosen)
         }
     }
 
-    private fun send(c: Context, id: Long, sender: String, target: String, text: String, sub: Int) {
+    private fun send(c: Context, id: Long, sender: String, target: String, text: String, sub: Int, chosen: Int) {
         val log = list(c, "log")
         log.add(0, JSONObject().put("id", id).put("from", sender).put("to", target).put("status", "در حال ارسال…"))
         store(c, "log", log.take(100))
         try {
+            // اگر سیم‌کارت انتخابی در گوشی نباشد، با سیم‌کارت دیگری ارسال نمی‌شود
+            val cards = sims(c)
+            check(chosen < 0 || cards.isEmpty() || cards.any { it.subscriptionId == chosen }) { "سیم‌کارت انتخاب‌شده در گوشی نیست" }
             @Suppress("DEPRECATION")
             val sms: SmsManager = if (Build.VERSION.SDK_INT >= 31) {
                 val m = c.getSystemService(SmsManager::class.java)

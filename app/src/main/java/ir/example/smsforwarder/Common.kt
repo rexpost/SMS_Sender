@@ -1,5 +1,6 @@
 package ir.example.smsforwarder
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.telephony.SubscriptionInfo
+import android.telephony.SubscriptionManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,6 +40,16 @@ fun rules(c: Context): MutableList<JSONObject> {
     }
     return list(c, "rules")
 }
+
+/** سیم‌کارت‌های فعال؛ بدون دسترسی، لیست خالی. */
+@SuppressLint("MissingPermission")
+fun sims(c: Context): List<SubscriptionInfo> = try {
+    c.getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList ?: emptyList()
+} catch (e: SecurityException) {
+    emptyList()
+}
+
+fun simLabel(s: SubscriptionInfo) = "سیم‌کارت ${s.simSlotIndex + 1} (${s.displayName})"
 
 fun notify(c: Context, id: Int, text: String, error: Boolean = false) {
     val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
